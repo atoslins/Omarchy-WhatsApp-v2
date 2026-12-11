@@ -2126,8 +2126,23 @@ Item {
         root.errorText = (payload && payload.error) || root.helperErrorText(chatsError.text, "Chats could not be read.")
         return
       }
+      var reports = Array.isArray(payload.accounts) ? payload.accounts : []
+      var firstFailure = null
+      var allFailed = reports.length > 0
+      for (var r = 0; r < reports.length; r++) {
+        if (!reports[r] || reports[r].ready !== false) allFailed = false
+        else if (!firstFailure) firstFailure = reports[r]
+      }
+      var nextChats = Array.isArray(payload.chats) ? payload.chats : []
+      // The helper reports a failed account inside a successful answer. Keep
+      // the last good rail instead of showing an empty one as the truth.
+      if (allFailed && nextChats.length === 0) {
+        root.errorText = String((firstFailure && firstFailure.error)
+          || "Chats could not be read.")
+        return
+      }
       root.lastChatsRaw = raw
-      root.chats = Array.isArray(payload.chats) ? payload.chats : []
+      root.chats = nextChats
       if (root.chats.length === 0) {
         root.selectedChatJid = ""
         root.selectedChatAccount = ""

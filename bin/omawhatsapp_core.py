@@ -3372,13 +3372,21 @@ class Backend:
                 # again would hide real messages. Either way a reply from
                 # another device does not always clear the count, and the
                 # phone treats a reply as reading the chat.
-                last_delivery = self._delivery_status(connection, [
-                    (str(row["jid"]), str(row["last_message_id"]))
-                    for row in rows if bool(row["last_from_me"]) and row["last_message_id"]])
+                try:
+                    last_delivery = self._delivery_status(connection, [
+                        (str(row["jid"]), str(row["last_message_id"]))
+                        for row in rows if bool(row["last_from_me"]) and row["last_message_id"]])
+                except sqlite3.Error:
+                    # Ticks are an extra: a store whose receipt table changed
+                    # shape must never hide the whole rail.
+                    last_delivery = {}
                 accurate_counts = self._store_schema_version(connection) >= 27
                 # wacli builds that record mentions (fork migration 1029) mark
-                # a chat whose unread messages @mention this account.
-                has_mentions = self._has_table(connection, "message_mentions")
+                # a chat whose unread messages @mention this account. Official
+                # wacli 0.28 also has a message_mentions table, with different
+                # columns, so the fork column is what tells the two apart.
+                has_mentions = self._has_table(connection, "message_mentions") \
+                    and self._has_column(connection, "message_mentions", "is_self")
                 mentioned: dict[str, bool] = {}
                 real_unread: dict[str, int] = {}
                 synthetic = synthetic_message_sql("messages")
@@ -3415,16 +3423,20 @@ class Backend:
                         remaining = min(remaining, int(after or 0))
                     real_unread[jid] = remaining
                     if has_mentions and remaining > 0:
-                        mentioned[jid] = connection.execute(
-                            """SELECT EXISTS(SELECT 1 FROM (
-                                 SELECT msg_id FROM messages
-                                 WHERE chat_jid = ? AND from_me = 0 AND deleted_at IS NULL
-                                 ORDER BY ts DESC, rowid DESC LIMIT ?) AS recent
-                               JOIN message_mentions ON message_mentions.chat_jid = ?
-                                 AND message_mentions.msg_id = recent.msg_id
-                                 AND message_mentions.is_self = 1)""",
-                            [jid, min(remaining, 999), jid],
-                        ).fetchone()[0] == 1
+                        try:
+                            mentioned[jid] = connection.execute(
+                                """SELECT EXISTS(SELECT 1 FROM (
+                                     SELECT msg_id FROM messages
+                                     WHERE chat_jid = ? AND from_me = 0 AND deleted_at IS NULL
+                                     ORDER BY ts DESC, rowid DESC LIMIT ?) AS recent
+                                   JOIN message_mentions ON message_mentions.chat_jid = ?
+                                     AND message_mentions.msg_id = recent.msg_id
+                                     AND message_mentions.is_self = 1)""",
+                                [jid, min(remaining, 999), jid],
+                            ).fetchone()[0] == 1
+                        except sqlite3.Error:
+                            # The @ badge is a hint, never a reason to lose the rail.
+                            pass
         except sqlite3.Error as exc:
             raise OmaWhatsAppError("The local WhatsApp index could not be read.") from exc
         account = self.active
@@ -3542,6 +3554,13 @@ class Backend:
                     continue
             reports.append({"account": account.name, "ready": True, "error": ""})
             merged.extend(rows)
+        # A failed read must not look like an account with no chats: the
+        # service would show an empty rail as if it were the truth.
+        if reports and not any(report["ready"] for report in reports):
+            detail = next(
+                (str(report["error"] or "") for report in reports if report["error"]), ""
+            )
+            raise OmaWhatsAppError(detail or "The local WhatsApp index could not be read.")
         merged.sort(key=lambda chat: (
             not chat["pinned"], -chat["timestamp"], chat["name"].casefold()))
         visible = merged[:limit]
@@ -5187,6 +5206,15 @@ class Backend:
         return connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", [name]
         ).fetchone() is not None
+
+    @staticmethod
+    def _has_column(connection: sqlite3.Connection, table: str, column: str) -> bool:
+        """Whether a table has one named column, for stores that share a name
+        but not a shape."""
+        return any(
+            str(row[1]) == column
+            for row in connection.execute(f"PRAGMA table_info({table})")
+        )
 
     def contacts_search(self, query: str = "", limit: int = 40,
                         tag: str = "") -> dict[str, Any]:

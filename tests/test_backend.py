@@ -275,6 +275,27 @@ class BackendTests(unittest.TestCase):
             connection.execute("UPDATE chats SET unread_count = 0, unread = 0 WHERE jid = 'team@g.us'")
         self.assertFalse(team()["mentioned"], "read: no badge")
 
+    def test_an_official_mentions_table_does_not_hide_the_rail(self) -> None:
+        # wacli 0.28 (migration 44) created message_mentions with (chat_jid,
+        # msg_id, jids). The fork's table also has is_self; reading the fork's
+        # column here used to abort the whole rail while anything was unread.
+        with closing(sqlite3.connect(self.store / "wacli.db")) as connection, connection:
+            connection.execute("""CREATE TABLE message_mentions (
+                chat_jid TEXT NOT NULL, msg_id TEXT NOT NULL, jids TEXT NOT NULL,
+                PRIMARY KEY (chat_jid, msg_id))""")
+            connection.execute("INSERT INTO message_mentions VALUES ('team@g.us', 't1', '[]')")
+        result = self.backend.chats()
+        team = next(chat for chat in result["chats"] if chat["jid"] == "team@g.us")
+        self.assertEqual(team["unread"], 3, "the unread chat is still in the rail")
+        self.assertFalse(team["mentioned"], "official mentions carry no self marker")
+
+    def test_the_rail_reports_an_error_when_every_account_cannot_be_read(self) -> None:
+        with mock.patch.object(
+                self.backend, "_account_chats",
+                side_effect=backend_module.OmaWhatsAppError("locked")):
+            with self.assertRaisesRegex(backend_module.OmaWhatsAppError, "locked"):
+                self.backend.chats()
+
     def test_a_chat_marked_unread_elsewhere_counts_as_one(self) -> None:
         with closing(sqlite3.connect(self.store / "wacli.db")) as connection, connection:
             connection.execute("UPDATE chats SET unread = 1, unread_count = 0 WHERE jid = 'archive@g.us'")
