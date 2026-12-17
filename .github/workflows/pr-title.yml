@@ -3,7 +3,7 @@ name: pr-title
 # Pull requests are squash-merged, so the title becomes the commit on main and
 # decides the next version. It must be a Conventional Commit.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, synchronize]
 
 permissions:
