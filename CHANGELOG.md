@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.10](https://github.com/atoslins/Omarchy-WhatsApp-v2/compare/v0.16.9...v0.16.10) (2026-12-17)
+
+
+### Fixes
+
+* **helper:** keep the rail with wacli 0.28's mentions table ([#27](https://github.com/atoslins/Omarchy-WhatsApp-v2/issues/27)) ([5c3000c](https://github.com/atoslins/Omarchy-WhatsApp-v2/commit/5c3000cf36053b98fd5ab1d85fea3c64b4659bb4)), closes [#26](https://github.com/atoslins/Omarchy-WhatsApp-v2/issues/26)
+
 ## [0.16.9](https://github.com/atoslins/Omarchy-WhatsApp-v2/compare/v0.16.8...v0.16.9) (2026-11-06)
 
 
